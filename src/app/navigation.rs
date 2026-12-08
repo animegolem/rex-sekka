@@ -337,12 +337,13 @@ impl Workspace {
         self.navigation.cursor = cursor;
     }
 
-    /// The sessions `cycle_session` moves through: every connected host's, in sidebar order.
+    /// The sessions `cycle_session` moves through: every visible connected host's, in sidebar order.
     fn session_stops(&self) -> Vec<Visit> {
         self.hosts
             .iter()
-            .filter(|host| host.model.connected)
-            .flat_map(|host| {
+            .enumerate()
+            .filter(|(index, host)| host.model.connected && self.host_visible_in_sidebar(*index))
+            .flat_map(|(_, host)| {
                 host.model.sessions.iter().map(|session| Visit {
                     host: host.id,
                     session: session.session_id.clone(),
@@ -416,7 +417,7 @@ impl Workspace {
             .hosts
             .iter()
             .enumerate()
-            .filter(|(_, h)| h.model.connected)
+            .filter(|(index, h)| h.model.connected && self.host_visible_in_sidebar(*index))
         {
             // A layout read in the background for activity is not a session the person
             // opened: it stays one stop unless its tabs are listed in the sidebar, so

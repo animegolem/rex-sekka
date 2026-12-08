@@ -195,6 +195,25 @@ pub fn keycap(label: &str, lit: bool) -> El {
         })))
 }
 
+/// How wide [`keycaps`] draws `chords`, for a caller that has to decide whether the hint
+/// fits. Measured with the same fonts and padding the chips use.
+pub fn width(chords: &[Vec<String>]) -> f32 {
+    let mut total = 0.;
+    for (i, chord) in chords.iter().enumerate() {
+        if i > 0 {
+            // `then` has mx(2) (+4) plus the row's gap(2) on both sides (+4).
+            total += rune::text::measure("then", &[], ui(10.5), None).0 + 8.;
+        }
+        for (j, cap) in chord.iter().enumerate() {
+            if j > 0 {
+                total += 2.;
+            }
+            total += rune::text::measure(cap, &[], medium(10.5), None).0.max(CAP) + 8.;
+        }
+    }
+    total
+}
+
 /// The hint as keycaps, a chip a key; the chords of a sequence are joined by a quiet "then".
 pub fn keycaps(chords: &[Vec<String>], lit: bool) -> El {
     let mut caps = row().gap(2.).center_y();
