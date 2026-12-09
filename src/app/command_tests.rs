@@ -269,6 +269,7 @@ fn the_command_list_is_pinned_and_shown_whole() {
 #[test]
 fn every_registered_action_has_a_row_or_a_stated_reason() {
     let (mut ws, ..) = fixture();
+    ws.settings.experimental.multi_server_workspaces = true;
     ws.picker(false);
     let listed: std::collections::HashSet<&str> = ws
         .commands()
@@ -1362,6 +1363,7 @@ fn a_server_action_runs_once_on_its_host_for_the_pane_on_screen() {
     let HostCommand::Action {
         generation,
         request,
+        window: rex_rune::connection::ActionWindow::Session,
     } = &sent[0]
     else {
         panic!("not an action");
