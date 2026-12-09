@@ -510,6 +510,18 @@ impl HostModel {
         }
     }
 
+    /// Whether this client owns `block` in `session`'s current view.
+    fn owns(&self, session: &str, block: &str) -> bool {
+        self.views.get(session).is_some_and(|view| {
+            view.windows
+                .iter()
+                .flat_map(|w| &w.layers)
+                .flat_map(|l| &l.blocks)
+                .find(|b| b.block_id.as_deref() == Some(block))
+                .is_some_and(|b| b.owner.as_deref() == Some(&self.client_id))
+        })
+    }
+
     /// Whether Rex applies this client's theme to `block` at once: this client owns it, or
     /// nobody does.
     fn themable(&self, session: &str, block: &str) -> bool {
@@ -1591,6 +1603,14 @@ fn replace_view(
             let gone: Vec<_> = previous.difference(&current).cloned().collect();
             added = current.difference(&previous).cloned().collect();
             for block in gone {
+                // A window transferred to another session takes its blocks along: they
+                // left this view but are not closed, so keep what is known about them.
+                if m.views
+                    .iter()
+                    .any(|(other, view)| other != id && view_blocks(view).any(|b| b == block))
+                {
+                    continue;
+                }
                 // An undoable close removes the block from the view and ends its stream
                 // now, but does not deliver a control block_closed event while it is held.
                 // Reconcile drops the worker; clear these reads even for unstreamed blocks.
@@ -1828,8 +1848,17 @@ fn reconcile(
                     continue;
                 }
                 visible.insert(id.clone());
-                if workers.contains_key(id) {
-                    continue;
+                match workers.get(id) {
+                    Some(worker) if worker.session == *session_id => continue,
+                    // The block's window moved here from another session: its worker and
+                    // pane still address the old one, so start both again for this session.
+                    Some(_) => {
+                        workers.remove(id);
+                        shared.update(|m| {
+                            m.terminals.remove(id);
+                        });
+                    }
+                    None => {}
                 }
                 let state = Arc::new(Mutex::new(Model {
                     rtt: model.rtt.clone(),
@@ -2606,11 +2635,7 @@ async fn run_host(
             shared.update(|m| m.ssh_problem = None);
             shared.status("Connected", true);
             reconcile(&endpoint, shared, &sender, &mut workers);
-            for (block, worker) in &workers {
-                if let Some((cols, rows, w, h)) = worker.size {
-                    resize(&mut control, &worker.session, block, cols, rows, w, h).await?;
-                }
-            }
+            replay_sizes(&mut control, shared, &mut workers).await?;
             reconcile(&endpoint, shared, &sender, &mut workers);
             declare_themes(&mut control, shared, &mut state, &workers, theme.as_ref(), &mut deferred_events).await?;
             query_activity(&mut control, shared, &mut state, &mut deferred_events).await?;
@@ -3785,9 +3810,10 @@ fn is_mouse_motion(payload: &Value) -> bool {
     payload["action"].as_str() == Some("motion")
 }
 
-/// Collapse consecutive queued `Resize` or identical-button/mods `Mouse(motion)` events for the
-/// same pane so a slow link never replays stale intermediate drag/resize states. Never reorders
-/// across any other command.
+/// Collapse queued `Resize` or identical-button/mods `Mouse(motion)` events for the same pane so
+/// a slow link never replays stale intermediate drag/resize states. Other panes' terminal
+/// commands are skipped in place, so split panes resizing together still collapse. Never
+/// reorders across a non-terminal command or any other command for the same pane.
 fn coalesce_terminal_command(
     session: &str,
     block: &str,
@@ -3800,23 +3826,27 @@ fn coalesce_terminal_command(
     if !coalescable {
         return;
     }
+    // Ready commands are pulled only as the scan reaches them, so nothing past a barrier
+    // leaves `incoming`.
+    let mut index = 0;
     loop {
-        if deferred.is_empty() {
+        if index == deferred.len() {
             let Ok(next) = incoming.try_recv() else {
                 break;
             };
             deferred.push_back(next);
         }
-        let Some(HostCommand::Terminal {
+        let HostCommand::Terminal {
             session: next_session,
             block: next_block,
             command: next,
-        }) = deferred.front()
+        } = &deferred[index]
         else {
             break;
         };
         if next_session != session || next_block != block {
-            break;
+            index += 1;
+            continue;
         }
         let matches_next = match (command.untracked(), next.untracked()) {
             // Keep the last receipt when collapsing tracked resizes. Do not drop a receipt
@@ -3834,7 +3864,7 @@ fn coalesce_terminal_command(
         if !matches_next {
             break;
         }
-        if let Some(HostCommand::Terminal { command: newer, .. }) = deferred.pop_front() {
+        if let Some(HostCommand::Terminal { command: newer, .. }) = deferred.remove(index) {
             *command = newer;
         }
     }
@@ -4290,6 +4320,43 @@ fn new_block_theme<'a>(shared: &Shared, theme: Option<&'a SetTheme>) -> Option<&
     let theme = theme.filter(|_| !m.themes_unsupported);
     m.theme_declared |= theme.is_some();
     theme
+}
+
+/// Send each pane's last size again after reconnecting, only where this client still owns the
+/// block, as a pane only resizes while it is the owner. A block that closed or changed owner
+/// while disconnected is refused by the server: its size is forgotten and the rest go on. Only
+/// a transport failure ends the connection.
+async fn replay_sizes(
+    control: &mut Client,
+    shared: &Shared,
+    workers: &mut HashMap<String, PaneWorker>,
+) -> Result<()> {
+    for (block, worker) in workers.iter_mut() {
+        let Some((cols, rows, w, h)) = worker.size else {
+            continue;
+        };
+        if !shared
+            .model
+            .lock()
+            .expect("host model")
+            .owns(&worker.session, block)
+        {
+            continue;
+        }
+        match resize(control, &worker.session, block, cols, rows, w, h).await {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<rexrs::Error>(),
+                    Some(rexrs::Error::Api(_))
+                ) =>
+            {
+                worker.size = None;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 async fn resize(
