@@ -323,7 +323,7 @@ pub fn keycap_ink() -> u32 {
     mix(ink(), muted(), 0.5)
 }
 
-pub const TOOLBAR: f32 = 52.;
+pub const TOOLBAR: f32 = 38.;
 pub const GUTTER: f32 = 8.;
 pub const MARGIN: f32 = 10.;
 pub const CARD_RADIUS: f32 = 12.;

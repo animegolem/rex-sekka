@@ -18,7 +18,7 @@ use super::{
 use rune::{Cursor, El, PointerButton, ScrollPos, Tx, col, el, row, text};
 
 /// The identity chip's width limits.
-const IDENTITY_MIN: f32 = 120.;
+const IDENTITY_MIN: f32 = 72.;
 const IDENTITY_MAX: f32 = 210.;
 /// The identity chip with no room left for its words: the host's icon and the chevron.
 const IDENTITY_SQUEEZED: f32 = 68.;
@@ -67,8 +67,6 @@ pub(super) fn identity_detail(s: &Workspace) -> Option<(String, u32)> {
     let host = &s.settings.hosts[s.active].label;
     if !s.model().connected {
         Some((format!("{host} · Reconnecting"), warning()))
-    } else if s.hosts.iter().filter(|h| h.model.connected).count() > 1 {
-        Some((host.clone(), muted()))
     } else {
         None
     }
@@ -244,10 +242,10 @@ fn identity(s: &Workspace) -> El {
             } else {
                 IDENTITY_MAX
             })
-            .h(34.)
-            .pl(6.)
-            .pr(8.)
-            .gap(9.)
+            .h(28.)
+            .pl(8.)
+            .pr(6.)
+            .gap(6.)
             .center_y()
             .hover(tint(0.08))
             .help(format!(
@@ -265,11 +263,6 @@ fn identity(s: &Workspace) -> El {
                     s.session_menu(s.active, session, (p.x, p.y));
                 }
             })
-            .child(el().size(22., 22.).center().child(glyph(
-                s.host_icon(s.active),
-                16.,
-                rgb(muted()),
-            )))
             // The words take any room the floor leaves, so the chevron keeps to the edge.
             .child(words)
             .child(glyph(&CHEVRON, 14., rgb(muted()))),
@@ -422,8 +415,8 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
                     None => label.clone(),
                 })
                 .h_full()
-                .px(14.)
-                .gap(8.)
+                .px(8.)
+                .gap(6.)
                 .center_y()
                 .cursor(Cursor::Pointer)
                 .preserve_focus_on_press(true)
@@ -460,7 +453,7 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
                     el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
                         .radius(8.)
                         .continuous_corners()
-                        .fill(tint(0.11))
+                        .fill(rgb(ground()))
                         .border(1., palette().border_strong.map_or_else(|| tint(0.13), rgb))
                         .matched(format!("tab-pill:{session}"))
                         .transition(no_presence())
@@ -483,7 +476,7 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
             tab_el = tab_el.child(
                 text(label.clone())
                     .key(format!("tab-name:{id}"))
-                    .font(if active { medium(12.5) } else { ui(12.5) })
+                    .font(if active { medium(12.) } else { ui(12.) })
                     .color(rgb(if active { ink() } else { muted() }))
                     .truncate()
                     .help_when_truncated(label)
@@ -594,7 +587,7 @@ pub(super) fn tab_track(s: &Workspace, track: f32, pill: f32) -> El {
             )
             .min_w(TAB_TRACK_ARROWS);
     }
-    chip_press(chip(track).on_press(|_: &mut Workspace| {}))
+    chip_press(track.on_press(|_: &mut Workspace| {}))
 }
 
 /// A toolbar button at the right end: no fill at rest and a round hover inside, but the hit
@@ -647,8 +640,8 @@ fn bar_button_in(
             tx.blur();
         })
         .child(
-            el().size(30., 30.)
-                .ml(2.)
+            el().size(24., 24.)
+                .ml(5.)
                 .radius(15.)
                 .center()
                 .child(
@@ -894,6 +887,8 @@ pub fn toolbar(s: &Workspace) -> El {
         .key("toolbar")
         .w_full()
         .h(TOOLBAR)
+        .fill(rgb(popover()))
+        .border_sides([0., 0., 1., 0.], drop_shadow(0.55))
         // Window buttons at the left end reach the window's edge themselves.
         .pl(if window_controls::at_left(s) {
             0.
@@ -908,12 +903,12 @@ pub fn toolbar(s: &Workspace) -> El {
             "toggle-sidebar",
             &SIDEBAR,
             &s.shortcut_help("Toggle sidebar", "client.sidebar.toggle"),
-            30.,
+            24.,
             |s, tx| s.perform(Intent::Sidebar, tx),
         ))
         .child(identity(s))
         // A part that is absent is no child at all: an empty one would still take a gap.
-        .children(has_tab_track(s).then(|| tab_track(s, 34., 28.)))
+        .children(has_tab_track(s).then(|| tab_track(s, 28., 22.)))
         .children(mode_chip_at(s, mode_chip_floor(s)))
         .children(sequence_chip(s))
         .children(prompt_chip(s))

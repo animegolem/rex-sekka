@@ -632,6 +632,15 @@ pub fn on_key(s: &mut Workspace, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.cancel_layer_drag();
         return true;
     }
+    // Local Hotaru look: with Aizome's native command keys (`aizome_command_keys`) the
+    // desktop leaves Quit to the app, as it does for Hotaru.
+    if (ev.mods.logo || ev.mods.cmd)
+        && !(ev.mods.ctrl || ev.mods.alt || ev.mods.shift)
+        && matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("q"))
+    {
+        tx.close_window();
+        return true;
+    }
     // Before popups, shortcuts, copy mode and the terminal: none of them is given a bare key
     // that was not pressed bare.
     if unnamed_chord(tx) {

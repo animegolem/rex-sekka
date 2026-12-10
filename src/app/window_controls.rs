@@ -56,6 +56,10 @@ impl WindowState {
 /// The buttons the toolbar draws at one end, left to right: none where the system frames the
 /// window, nor in the title row of a window whose toolbar is its title bar.
 fn shown(s: &Workspace, side: &Side) -> Vec<Button> {
+    // Local Hotaru look: Aizome's window tab has the window's buttons, so the bar draws none.
+    if HOTARU_NO_WINDOW_BUTTONS {
+        return Vec::new();
+    }
     let window = s.window_state.get();
     side.iter()
         .filter(|button| {
@@ -216,3 +220,6 @@ impl Workspace {
         }
     }
 }
+
+/// Local Hotaru look: leave Minimize, Maximize and Close to the desktop's window tab.
+const HOTARU_NO_WINDOW_BUTTONS: bool = true;
