@@ -1890,6 +1890,39 @@ fn close_confirmation_opens_on_keep_running_and_return_keeps_it_running() {
     assert!(rt.state.notices.is_empty(), "no request failed");
 }
 
+/// A pane and a tab named after a long task make a title wider than the dialog. It takes a
+/// second line inside the dialog rather than running past the right edge on one.
+#[test]
+fn a_long_dialog_title_wraps_inside_the_dialog() {
+    fn title_height(title: &str) -> f32 {
+        let mut ws = workspace();
+        ws.panel = Some(super::panel::Panel::new(
+            PanelKind::Confirm {
+                method: "block.close".into(),
+                payload: serde_json::json!({}),
+                description: "Ends the program in this pane.".into(),
+            },
+            title,
+            &[],
+        ));
+        runtime(ws)
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some(title))
+            .expect("the title")
+            .rect[3]
+    }
+
+    let one_line = title_height("Close Terminal in dev?");
+    let long = title_height(
+        "Close T3 pair Tailscale port 443 conflict in T3 pair Tailscale port 443 conflict?",
+    );
+    assert!(
+        long > one_line * 1.5,
+        "a title wider than the dialog takes a second line: {long} against one line's {one_line}"
+    );
+}
+
 /// The steps of #106: Tab from Keep running to Close, then Return.
 #[test]
 fn tab_to_close_and_return_ends_the_programs_where_the_platform_presses_the_focused_button() {
