@@ -514,6 +514,8 @@ impl Visual {
     /// Sets the corner radii, inline when they're all the same.
     #[inline]
     pub(crate) fn set_radii(&mut self, r: [f32; 4]) {
+        // Local Hotaru look: nearly square corners on everything (see vendor/rune/README.md).
+        let r = r.map(|radius| radius.min(crate::el::visual::HOTARU_MAX_RADIUS));
         if r == [r[0]; 4] {
             self.radius = r[0];
         } else {
@@ -750,3 +752,6 @@ impl Visual {
             || self.cold.get().is_some_and(|c| c.press_color.is_some() || c.press_fill.is_some() || c.press_border.is_some() || c.press_brightness.is_some())
     }
 }
+
+/// Local Hotaru look: the largest corner radius any element is drawn with.
+pub(crate) const HOTARU_MAX_RADIUS: f32 = 2.0;

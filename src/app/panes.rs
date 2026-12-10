@@ -1799,7 +1799,12 @@ pub fn divider_handle(e: El, vertical_line: bool, dragging: bool, compact: bool)
     };
     let line = line.key("divider-line");
     let line = if compact {
-        line.fill(if dragging { rgb(accent()) } else { tint(0.18) })
+        line.fill(if dragging {
+            rgb(accent())
+        } else {
+            // Local Hotaru look: Aizome's `line`.
+            palette().border_subtle.map_or_else(|| tint(0.18), rgb)
+        })
     } else if dragging {
         line.radius(1.).fill(rgb(accent())).box_shadow(shadow(
             0.,

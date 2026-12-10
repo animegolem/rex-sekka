@@ -642,7 +642,7 @@ impl El {
     pub fn clip_rounded(mut self, radius: f32) -> Self {
         let cold = self.vis.cold_mut();
         cold.clip_corners = None;
-        cold.clip_radius = Some(radius.max(0.0));
+        cold.clip_radius = Some(radius.max(0.0).min(crate::el::visual::HOTARU_MAX_RADIUS));
         self
     }
 

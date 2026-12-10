@@ -68,6 +68,7 @@ mod ssh_agent;
 mod ssh_install;
 mod ssh_setup;
 mod stats;
+mod status_bar;
 mod tab_icons;
 mod tabs;
 mod term;
@@ -163,7 +164,8 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             .absolute(0., 0.)
             .size(viewport[0], viewport[1])
             .pt(toolbar_reveal::row_height(s))
-            .child(body),
+            .child(body)
+            .child(status_bar::status_bar(s)),
     );
     let bar = |s: &Workspace| {
         if s.unified_title {
@@ -184,6 +186,28 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
             root.children(toolbar::floating_status(s).map(toolbar_reveal::sequence_float))
         }
     };
+    // Local Hotaru look: a thin dark ring round the window, and Aizome's focus line along
+    // its top edge, amber while the window has focus. Inert, so presses and the resize
+    // bands pass through.
+    root = root
+        .child(
+            el().key("window-ring")
+                .absolute(0., 0.)
+                .size(viewport[0], viewport[1])
+                .border_sides([0., 1., 1., 1.], drop_shadow(0.7))
+                .inert(),
+        )
+        .child(
+            el().key("focus-line")
+                .absolute(0., 0.)
+                .size(viewport[0], 2.)
+                .fill(if s.window_focused {
+                    rgb(warning())
+                } else {
+                    tint(0.13)
+                })
+                .inert(),
+        );
     if let Some(toasts) = dialogs::toasts(s) {
         root = root.child(toasts);
     }
@@ -445,6 +469,40 @@ pub enum StartupNotice {
     Info(String),
 }
 
+/// Local Hotaru look: ask Aizome to send this process the command key itself (Super) instead
+/// of translating it to Ctrl+Shift, which cannot tell Super+Shift+D from Super+D. The request
+/// holds while its connection stays open, so the stream is kept for the life of the process.
+/// Anywhere but under Aizome there is no socket and nothing happens.
+fn aizome_command_keys() {
+    use std::io::{BufRead, BufReader, Write};
+    let path = std::env::var_os("AIZOME_SOCKET")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let display = std::env::var("WAYLAND_DISPLAY")
+                .ok()
+                .filter(|d| !d.is_empty())?;
+            let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+            Some(std::path::PathBuf::from(runtime).join(format!("aizome.{display}.sock")))
+        });
+    let Some(path) = path else { return };
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(path) else {
+        return;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    if stream
+        .write_all(b"{\"request\":\"native-command-keys\"}\n")
+        .is_err()
+    {
+        return;
+    }
+    // Aizome answers before windows should open.
+    let mut answer = String::new();
+    let mut reader = BufReader::new(stream);
+    let _ = reader.read_line(&mut answer);
+    std::mem::forget(reader);
+}
+
 /// Runs the app until it quits, which ends the process (`exit`): Restart to finish hands the
 /// installed binary to `restart` there. Returns only from a headless tooling run or an event
 /// loop that ended without a quit or an error (`exit::after_run`, which never restarts). On a
@@ -466,6 +524,7 @@ pub fn run(
     let size = options.startup_size(&settings);
     let (family, fallbacks) = options.fonts(&settings);
     let fonts = fonts::launch(family, fallbacks);
+    aizome_command_keys();
     // Before any window exists: Rune keeps the first id it is given.
     rune::set_app_id(app_id(options.app_id.as_deref(), &mut std::io::stderr()));
     if let Err(error) = rune::set_app_icon(APP_ICON) {
