@@ -467,7 +467,7 @@ pub fn keycap_ink() -> u32 {
     mix(ink(), muted(), 0.5)
 }
 
-pub const TOOLBAR: f32 = 40.;
+pub const TOOLBAR: f32 = 38.;
 pub const GUTTER: f32 = 6.;
 pub const PANE_MARGIN: f32 = 6.;
 pub const MARGIN: f32 = 10.;

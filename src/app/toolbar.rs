@@ -272,8 +272,6 @@ pub(super) fn identity(s: &Workspace, budget: &Budget) -> El {
         None
     } else if !model.connected {
         Some(("Reconnecting", p.warning_on_chip))
-    } else if !tight && s.hosts.iter().filter(|h| h.model.connected).count() > 1 {
-        Some((host.as_str(), p.muted_on_track))
     } else {
         None
     };
@@ -308,7 +306,9 @@ pub(super) fn identity(s: &Workspace, budget: &Budget) -> El {
                 s.session_menu(s.active, session, (p.x, p.y));
             }
         })
-        .child(glyph(icon, 14., rgb(p.muted_on_track)));
+        // Local Hotaru look: the status bar names the host, so its icon stands in only for
+        // words that do not fit.
+        .children((workspace.is_some() || !words).then(|| glyph(icon, 14., rgb(p.muted_on_track))));
     if words {
         button = button
             .child(
@@ -913,6 +913,9 @@ pub fn toolbar(s: &Workspace) -> El {
         .key("toolbar")
         .w_full()
         .h(TOOLBAR)
+        // Local Hotaru look: the bar's own fill and a line under it.
+        .fill(rgb(popover()))
+        .border_sides([0., 0., 1., 0.], drop_shadow(0.55))
         // Window buttons at the left end reach the window's edge themselves.
         .pl(if window_controls::at_left(s) {
             0.

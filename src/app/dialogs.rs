@@ -588,7 +588,8 @@ impl Toasts {
     /// stack. If all are shorter, scroll within the largest one.
     pub(super) fn place(mut self, s: &Workspace, viewport: [f32; 2]) -> El {
         let top = (super::toolbar_reveal::shown_height(s) + 4.).max(MARGIN);
-        let bottom = viewport[1] - NOTICE_MARGIN;
+        // Local Hotaru look: clear of the status bar.
+        let bottom = viewport[1] - super::status_bar::HEIGHT - NOTICE_MARGIN;
         let from_top = s.settings.notice_position == NoticePosition::TopRight;
         self.occupied.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut start = top;

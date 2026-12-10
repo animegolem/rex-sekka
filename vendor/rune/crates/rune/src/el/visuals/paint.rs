@@ -507,7 +507,7 @@ impl El {
         if let Some(rare) = self.vis.cold.rare_get_mut_if_some() {
             rare.clip_corners = None;
         }
-        self.vis.cold_mut().clip_radius = Some(radius.max(0.0));
+        self.vis.cold_mut().clip_radius = Some(radius.max(0.0).min(crate::el::visual::HOTARU_MAX_RADIUS));
         self
     }
 
