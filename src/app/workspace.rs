@@ -11,8 +11,8 @@ use super::{
 };
 use rex_rune::{
     connection::{
-        Command, DEFAULT_TAB_LABEL, HostCommand, HostConnection, HostModel, HumanClose, Options,
-        OwnMode,
+        Command, DEFAULT_TAB_LABEL, HostCommand, HostConnection, HostModel, HumanClose, NewSession,
+        Options, OwnMode,
         session_close::{self, Blocks},
     },
     layout::{Divider, shell_layout},
@@ -55,7 +55,7 @@ pub struct HostState {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct StartupSession {
     pub preferred: Option<String>,
-    pub create: Option<(String, Option<String>)>,
+    pub create: Option<NewSession>,
 }
 
 pub struct DividerDrag {
@@ -80,6 +80,10 @@ pub struct Workspace {
     pub options: Options,
     pub settings: Settings,
     force_close_confirmation: bool,
+    /// The host a command launch (`--exec`, `--dir` or `--title` without `--new`) created
+    /// its session on. Its remembered session is left as it was for this window's lifetime,
+    /// so the next plain launch, and other windows, do not reopen that launch's session.
+    launch_endpoint: Option<String>,
     pub settings_path: PathBuf,
     /// Tests: the private folder this window's settings file lives in, removed with the
     /// window. A relaunch on the same path borrows the first window's folder and owns none.
@@ -301,7 +305,7 @@ impl Workspace {
         let fonts = super::font_picker::FontState::new(&options, &settings);
         let explicit_endpoint = options.endpoint.as_deref().or(env_endpoint);
         let explicit_launch =
-            explicit_endpoint.is_some() || options.session.is_some() || options.new.is_some();
+            explicit_endpoint.is_some() || options.session.is_some() || options.creates_session();
         let local = default_socket_endpoint();
         let added_endpoint = match explicit_endpoint {
             Some(ep) if !settings.hosts.iter().any(|h| h.endpoint == ep) => Some(ep.to_owned()),
@@ -379,6 +383,7 @@ impl Workspace {
             options,
             settings,
             force_close_confirmation: false,
+            launch_endpoint: None,
             settings_path: path,
             #[cfg(test)]
             test_folder: None,
@@ -528,6 +533,13 @@ impl Workspace {
         if this.unlink_orphaned_shared_hosts() {
             this.save();
         }
+        if this.options.creates_launch_session() {
+            this.launch_endpoint = this
+                .settings
+                .hosts
+                .get(this.active)
+                .map(|h| h.endpoint.clone());
+        }
         for index in 0..this.settings.hosts.len() {
             connect(&mut this, index, explicit_launch);
         }
@@ -547,11 +559,7 @@ impl Workspace {
         if explicit && index == self.active {
             StartupSession {
                 preferred: self.options.session.clone(),
-                create: self
-                    .options
-                    .new
-                    .as_ref()
-                    .map(|label| (label.clone(), host.shell.clone())),
+                create: self.options.new_session(host.shell.clone()),
             }
         } else {
             StartupSession {
@@ -855,16 +863,14 @@ impl Workspace {
         }
         self.terminals
             .retain(|(host, block), _| *host != id || model.terminals.contains_key(block));
-        let changed_session = self
-            .settings
-            .sessions
-            .get(&self.settings.hosts[index].endpoint)
-            != model.selected.as_ref();
-        if let Some(selected) = &model.selected {
-            self.settings.sessions.insert(
-                self.settings.hosts[index].endpoint.clone(),
-                selected.clone(),
-            );
+        let endpoint = &self.settings.hosts[index].endpoint;
+        let remembers = self.launch_endpoint.as_ref() != Some(endpoint);
+        let changed_session =
+            remembers && self.settings.sessions.get(endpoint) != model.selected.as_ref();
+        if remembers && let Some(selected) = &model.selected {
+            self.settings
+                .sessions
+                .insert(endpoint.clone(), selected.clone());
         }
         if model.theme_declared {
             self.note_theme_declared();
