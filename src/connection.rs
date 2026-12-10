@@ -35,6 +35,7 @@ mod report_seq;
 pub mod server_info;
 pub mod session_close;
 mod status_sweep;
+pub mod tailscale;
 mod title_wake;
 pub mod titles;
 mod view_fetch;
@@ -432,6 +433,13 @@ pub struct HostModel {
     pub connection_epoch: u64,
     /// Last explicit stop outcome, kept on Server settings as well as in the host notice.
     pub server_stop_result: Option<String>,
+    /// A built-in Tailscale change is waiting for Rex on this connection; see [`tailscale`].
+    pub tailscale_in_flight: bool,
+    /// The last built-in Tailscale change's outcome on this connection, for Server settings.
+    pub tailscale_result: Option<String>,
+    /// How long a Tailscale change waits for its reply, when a test shortens it.
+    #[cfg(test)]
+    pub tailscale_timeout: Option<Duration>,
     pub protocol: ProtocolStats,
     pub sessions: Vec<session::Session>,
     pub selected: Option<String>,
@@ -877,6 +885,12 @@ pub enum HostCommand {
     /// A person's confirmed, single attempt on this connection only. Never replayed.
     StopServer {
         epoch: u64,
+    },
+    /// A person's built-in Tailscale change on this connection only: one at a time, never
+    /// replayed; see [`tailscale`].
+    Tailscale {
+        epoch: u64,
+        action: tailscale::TailscaleAction,
     },
     PerformReply {
         epoch: u64,
@@ -2359,7 +2373,7 @@ async fn handle_event(
         return Ok(());
     }
     if event.name == "tailscale_status_changed" {
-        server_reads.reread_status(control).await?;
+        tailscale_changed(control, shared, server_reads).await?;
         return Ok(());
     }
     if event.name == "event_dropped" && event.payload["session_id"].as_str().is_none() {
@@ -2382,7 +2396,7 @@ async fn handle_event(
                 return Ok(());
             }
             Some("tailscale_status_changed") => {
-                server_reads.reread_status(control).await?;
+                tailscale_changed(control, shared, server_reads).await?;
                 return Ok(());
             }
             _ => {}
@@ -2816,6 +2830,10 @@ async fn run_host(
                 if m.server_stop_result.as_deref() == Some(STOP_ACCEPTED) {
                     m.server_stop_result = None;
                 }
+                // A Tailscale change belongs to its connection; the status read anew shows
+                // where the last one left things.
+                m.tailscale_in_flight = false;
+                m.tailscale_result = None;
                 m.views.clear();
                 m.background_views.clear();
                 // Reports made while disconnected were missed; the per-connection pass refills them.
@@ -2841,6 +2859,15 @@ async fn run_host(
             let mut state = ControlState { prompts_enabled, ..Default::default() };
             let mut sweep = status_sweep::Reader::default();
             let mut downloads = downloads::Downloads::default();
+            #[cfg(test)]
+            let mut tailscale_change = shared
+                .model
+                .lock()
+                .expect("host model")
+                .tailscale_timeout
+                .map_or_else(tailscale::Writer::default, tailscale::Writer::with_timeout);
+            #[cfg(not(test))]
+            let mut tailscale_change = tailscale::Writer::default();
             let mut inputs = input::Queue::new(shared.model.lock().expect("host model").rtt.clone());
             let mut busy_since = Some(Instant::now());
             let bundle_tickets = control.welcome().api_revision >= BOOTSTRAP_DATA_TICKETS_MIN_API_REVISION;
@@ -2935,7 +2962,8 @@ async fn run_host(
             query_activity(&mut control, shared, &mut state, &mut deferred_events).await?;
             // Restore terminal sizes and state before a best-effort keymap can wait.
             if let Some(declaration) = &keymap { keymap::refresh(&mut control, shared, declaration).await; }
-            server_reads.start(&mut control).await?;
+            let stale = shared.model.lock().expect("host model").server_info.tailscale_stale;
+            server_reads.start(&mut control, stale).await?;
             hosts_reads.start(&mut control).await?;
             // The last connection's listing can no longer be answered.
             directory_reads.abandon(shared, directory::Failure::Disconnected);
@@ -2949,6 +2977,9 @@ async fn run_host(
             let mut metadata_due = false;
             loop {
                 let exclusive = state.actions.exclusive();
+                if !exclusive && tailscale_change.reread_due() {
+                    tailscale_change.reread(&mut control, &mut server_reads).await?;
+                }
                 if metadata_due && !exclusive && inputs.in_flight() == 0 {
                     declare_themes(&mut control, shared, &mut state, &workers, theme.as_ref(), &mut deferred_events).await?;
                     query_activity(&mut control, shared, &mut state, &mut deferred_events).await?;
@@ -3147,6 +3178,11 @@ async fn run_host(
                         state.resume_reads.pump(&mut control, shared).await?;
                     }
                     reply = server_reads.finished(), if !exclusive && server_reads.in_flight() => server_info::record(shared, reply),
+                    // Settled even under an exclusive action, so its deadline holds; the
+                    // status read waits for the control connection.
+                    finished = tailscale_change.finished(), if tailscale_change.in_flight() => {
+                        tailscale_change.settle(shared, finished);
+                    }
                     reply = hosts_reads.finished(), if !exclusive && hosts_reads.in_flight() => hosts::record(shared, reply),
                     _ = directory_reads.finished(shared), if !exclusive && directory_reads.in_flight() => {}
                     _ = session_close_checks.finished(shared), if session_close_checks.in_flight() => {}
@@ -3450,6 +3486,10 @@ async fn run_host(
                             }
                             continue;
                         }
+                        if let HostCommand::Tailscale { epoch, action } = command {
+                            tailscale_change.start(&mut control, shared, epoch, action).await?;
+                            continue;
+                        }
                         if let HostCommand::ResizeLayer {
                             epoch,
                             session,
@@ -3551,7 +3591,8 @@ async fn run_host(
                         }
                         if let HostCommand::Identify = command {
                             server_reads.want();
-                            server_reads.start(&mut control).await?;
+                            let stale = shared.model.lock().expect("host model").server_info.tailscale_stale;
+                            server_reads.start(&mut control, stale).await?;
                             continue;
                         }
                         if let HostCommand::WatchSharedHosts = command {
@@ -3691,6 +3732,7 @@ async fn run_host(
             }
         }.await;
         tunnel = None;
+        tailscale::connection_lost(shared);
         if matches!(result, Ok(true)) {
             deferred_commands.clear();
             shared.update(|m| {
@@ -3844,6 +3886,7 @@ async fn run_host(
                     );
                     m.server_stop_result = m.notice.clone();
                 }),
+                HostCommand::Tailscale { .. } => tailscale::reject(shared, in_backoff),
                 HostCommand::ResizeLayer { .. } => shared.update(|m| {
                     m.notice = Some(crate::layers::Blocked::NotConnected.sentence());
                 }),
@@ -3877,6 +3920,19 @@ async fn run_host(
             }
         }
     }
+}
+
+/// Rex says its Tailscale status changed: treat the cached Tailscale status as out of date
+/// for changes that depend on it until a status read answers, and read it again now, or
+/// once the reads start on this connection.
+async fn tailscale_changed(
+    control: &mut Client,
+    shared: &Shared,
+    server_reads: &mut server_info::Reader,
+) -> Result<()> {
+    shared.update(|m| m.server_info.tailscale_stale = true);
+    server_reads.reread_status(control).await?;
+    Ok(())
 }
 
 fn reject_navigation(shared: &Shared, id: u64) {
@@ -4887,6 +4943,7 @@ async fn handle_command(
         | HostCommand::SshAgent { .. }
         | HostCommand::Shutdown
         | HostCommand::StopServer { .. }
+        | HostCommand::Tailscale { .. }
         | HostCommand::ResizeLayer { .. }
         | HostCommand::PrefetchViews(_)
         | HostCommand::FetchView { .. }
